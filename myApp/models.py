@@ -16,12 +16,11 @@ STATUS_CHOICES = [
     ('pending', 'Pending'),
     ('approved', 'Approved'),  
 ]
-
 PAYMENT_METHODS = [
-    ('cash', 'Cash'),
-    ('mobile', 'Mobile Money'),
     ('bank', 'Bank Transfer'),
+    ('credit_card', 'Credit Card'),  
 ]
+
 
 PURCHASE_METHODS = [
     ('cash', 'Cash'),
@@ -79,7 +78,7 @@ class Owner(models.Model):
         return self.name
 
 
-class Customer(models.Model):
+class Customer(models.Model):    
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='customer_profile')
     name = models.CharField(max_length=100)
     email = models.EmailField()
@@ -100,12 +99,19 @@ class Property(models.Model):
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='pending')
     description = models.TextField()
     image = models.CharField(max_length=255)
-    location = models.JSONField(null=True, blank=True)
+    latitude = models.FloatField(null=True, blank=True)   # <--- mpya
+    longitude = models.FloatField(null=True, blank=True)  # <--- mpya
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return self.title
+
+    @property
+    def owner(self):
+        owner_property = OwnerProperty.objects.filter(property=self).first()
+        return owner_property.owner if owner_property else None
+
 
 
 class OwnerProperty(models.Model):
@@ -133,12 +139,13 @@ class Purchase(models.Model):
 
 class Payment(models.Model):
     property = models.ForeignKey('Property', on_delete=models.CASCADE)
-    paidFrom = models.ForeignKey('Customer', on_delete=models.CASCADE)
-    paidTo = models.ForeignKey('Owner', on_delete=models.CASCADE)
+    paidFrom = models.ForeignKey(Customer, on_delete=models.SET_NULL, null=True, related_name='payments_made')
+    paidTo = models.ForeignKey(User, on_delete=models.CASCADE, related_name='received_payments')
     date_paid = models.DateTimeField(default=timezone.now)
     control_number = models.CharField(max_length=20, blank=True, null=True)
-    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
-    status = models.CharField(max_length=20, choices=PAYMENT_STATUS, default='pending')
+    amount = models.DecimalField(max_digits=20, decimal_places=2, default=0.00)
+    method = models.CharField(max_length=50, choices=PAYMENT_METHODS) 
+    status = models.CharField(max_length=20, choices=PAYMENT_STATUS, default='completed')
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

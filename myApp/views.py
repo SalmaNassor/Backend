@@ -1,15 +1,19 @@
+# views.py
 from django.shortcuts import render
-from rest_framework import generics
-from rest_framework import permissions
+from rest_framework import generics, permissions, status, serializers
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework import status
 from rest_framework.decorators import api_view
 from django.contrib.auth import authenticate
+from decimal import Decimal, InvalidOperation
+from myApp.serializers import MyPurchaseSerializer
 import logging
 import random
 from .models import *
 from .serializers import *
+
+logger = logging.getLogger(__name__)
+
 
 class UserListCreateView(generics.ListCreateAPIView):
     queryset = User.objects.all()
@@ -22,58 +26,37 @@ class UserDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [permissions.AllowAny]
 
 
-logger = logging.getLogger(__name__)
-
 def generate_control_number_value(prefix="200007"):
-    # Validate prefix: lazima iwe string ya tarakimu 6
     if not isinstance(prefix, str) or len(prefix) != 6 or not prefix.isdigit():
-        raise ValueError("Prefix lazima iwe string ya tarakimu 6.")
-
+        raise ValueError("Prefix must be a string of 6 digits.")
     random_part = "".join(str(random.randint(0, 9)) for _ in range(7))
-    return f"{prefix}{random_part}"   
+    return f"{prefix}{random_part}"
 
 @api_view(['POST'])
 def generate_control_number(request):
-    logger.debug("Request data: %s", request.data)
     data = request.data
-
     phone_number = data.get("phone_number")
     property_id = data.get("property_id")
-    prefix = data.get("prefix", "200007")  # default prefix 6 digits
+    prefix = data.get("prefix", "200007")
 
-    # Validate phone number (9 digits)
     if not phone_number or len(phone_number) != 9 or not phone_number.isdigit():
-        return Response({"error": "Phone number lazima iwe tarakimu 9."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"error": "Phone number must be exactly 9 digits."}, status=status.HTTP_400_BAD_REQUEST)
 
-    # Validate property_id
     if not property_id:
-        return Response({"error": "property_id ni lazima itolewe."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"error": "property_id is required."}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
         property_obj = Property.objects.get(propertyID=property_id)
     except Property.DoesNotExist:
-        return Response({"error": "Property haipo."}, status=status.HTTP_404_NOT_FOUND)
-
-    # Validate prefix
-    if not isinstance(prefix, str) or len(prefix) != 6 or not prefix.isdigit():
-        return Response({"error": "Prefix lazima iwe string ya tarakimu 6."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"error": "Property not found."}, status=status.HTTP_404_NOT_FOUND)
 
     try:
         control_number = generate_control_number_value(prefix)
-        logger.debug(f"Generated control number {control_number} for property {property_id}")
     except ValueError as e:
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    instructions = (
-        f"Tafadhali lipa malipo ya property '{property_obj.title}' "
-        f"ukitumia Control Number: {control_number}"
-    )
-
-    return Response({
-        "control_number": control_number,
-        "instructions": instructions
-    }, status=status.HTTP_200_OK)
-
+    instructions = f"Please pay for the property '{property_obj.title}' using Control Number: {control_number}"
+    return Response({"control_number": control_number, "instructions": instructions}, status=status.HTTP_200_OK)
 
 class OwnerListCreateView(generics.ListCreateAPIView):
     queryset = Owner.objects.all()
@@ -84,7 +67,6 @@ class OwnerDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Owner.objects.all()
     serializer_class = OwnerSerializer
     permission_classes = [permissions.AllowAny]
-
 
 class CustomerListCreateView(generics.ListCreateAPIView):
     queryset = Customer.objects.all()
@@ -126,23 +108,34 @@ class PropertyApproveView(generics.UpdateAPIView):
         return Response(serializer.data)
 
 
+
 class PurchaseListCreateView(generics.ListCreateAPIView):
     serializer_class = PurchaseSerializer
     permission_classes = [permissions.AllowAny]
 
     def get_queryset(self):
-        return Purchase.objects.all()  # Tunatoa filter ya user
+        queryset = Purchase.objects.all()
+        customer_id = self.request.query_params.get('customer')  
+        if customer_id:
+            queryset = queryset.filter(customer__id=customer_id)
+        return queryset
 
 class PurchaseDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Purchase.objects.all()
     serializer_class = PurchaseSerializer
     permission_classes = [permissions.AllowAny]
+    
+class MyPurchasesAPIView(generics.ListAPIView):
+    serializer_class = MyPurchaseSerializer
 
+    def get_queryset(self):
+        customer_id = self.request.query_params.get("customer")
+        # Filter tu purchases zenye status completed
+        queryset = Purchase.objects.filter(status="completed")
+        if customer_id:
+            queryset = queryset.filter(customer__id=customer_id)
+        return queryset
 
-class MakePaymentAPIView(generics.CreateAPIView):
-    queryset = Payment.objects.all()
-    serializer_class = PaymentSerializer
-    permission_classes = [permissions.AllowAny]
 
 class PaymentListCreateView(generics.ListCreateAPIView):
     queryset = Payment.objects.all()
@@ -154,13 +147,36 @@ class PaymentDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = PaymentSerializer
     permission_classes = [permissions.AllowAny]
 
+class MakePaymentAPIView(APIView):
+    """
+    Payment API: only Customer can make payment
+    """
 
-# # views.py
-# from rest_framework.response import Response
-# from rest_framework.views import APIView
-# from django.contrib.auth import authenticate
-# from rest_framework import status
-# from .serializers import UserSerializer
+    def post(self, request, *args, **kwargs):
+        data = request.data
+        property_id = data.get("property")
+        paid_from_id = data.get("paidFrom")  
+        paid_to_id = data.get("paidTo")
+        amount_raw = data.get("amount")
+
+        
+        try:
+            paid_from_obj = Customer.objects.get(pk=paid_from_id)
+        except Customer.DoesNotExist:
+            return Response({"error": "Customer (payer) not found."}, status=404)
+
+    
+        payment = Payment.objects.create(
+            property=Property.objects.get(pk=property_id),
+            paidFrom=paid_from_obj,  
+            paidTo=User.objects.get(pk=paid_to_id),
+            amount=amount_raw,
+            status="completed"
+        )
+
+        serializer = PaymentSerializer(payment)
+        return Response(serializer.data, status=201)
+
 
 class LoginView(APIView):
     def post(self, request):
@@ -169,12 +185,11 @@ class LoginView(APIView):
 
         user = authenticate(username=username, password=password)
         if user is not None:
-            serializer = UserSerializer(user)
             return Response({
-                "id": user.id,  
+                "id": user.id,
                 "username": user.username,
                 "email": user.email,
                 "role": user.role
             })
         else:
-            return Response({"error": "Invalid credentials"}, status=status.HTTP_401_UNAUTHORIZED)
+            return Response({"error": "Invalid credentials"}, status=401)
