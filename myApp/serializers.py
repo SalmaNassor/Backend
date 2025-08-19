@@ -44,16 +44,17 @@ class CustomerSerializer(serializers.ModelSerializer):
         model = Customer
         fields = ['id', 'user', 'name', 'email', 'phoneNo', 'address']
 
+
 class PropertySerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     latitude = serializers.SerializerMethodField()
     longitude = serializers.SerializerMethodField()
-    location = serializers.SerializerMethodField()  # add virtual field
+    location = serializers.SerializerMethodField()
 
     class Meta:
         model = Property
         fields = [
-            'propertyID',
+           'propertyID',  # tumia default Django id badala ya propertyID
             'type',
             'title',
             'price',
@@ -69,7 +70,7 @@ class PropertySerializer(serializers.ModelSerializer):
         ]
 
     def get_owner(self, obj):
-        owner = obj.owner
+        owner = getattr(obj, 'owner', None)
         if owner:
             return {
                 "id": owner.id,
@@ -89,7 +90,6 @@ class PropertySerializer(serializers.ModelSerializer):
             "lat": getattr(obj, "latitude", None),
             "lng": getattr(obj, "longitude", None),
         }
-
 class PurchaseSerializer(serializers.ModelSerializer):
     purchaseID = serializers.IntegerField(read_only=True)
     property_title = serializers.CharField(source="property.title", read_only=True)
@@ -151,12 +151,11 @@ class MyPurchaseSerializer(serializers.ModelSerializer):
 
 
 
-
-
 class PaymentSerializer(serializers.ModelSerializer):
     customer_name = serializers.SerializerMethodField()
     owner_name = serializers.SerializerMethodField()
     property_title = serializers.CharField(source='property.title', read_only=True)
+    method_label = serializers.SerializerMethodField()  # optional: label ya method
 
     class Meta:
         model = Payment
@@ -170,9 +169,10 @@ class PaymentSerializer(serializers.ModelSerializer):
             'property_title',
             'amount',
             'method',
+            'method_label',
             'status',
             'date_paid',
-            'control_number',  
+            'control_number',
         ]
 
     def get_customer_name(self, obj):
@@ -182,5 +182,8 @@ class PaymentSerializer(serializers.ModelSerializer):
 
     def get_owner_name(self, obj):
         if obj.paidTo:
-            return getattr(obj.paidTo, 'username', f"User {obj.paidTo.id}")
+            return getattr(obj.paidTo, 'username', f"Owner {obj.paidTo.id}")
         return "Unknown Owner"
+
+    def get_method_label(self, obj):
+        return obj.get_method_display() if obj.method else None
